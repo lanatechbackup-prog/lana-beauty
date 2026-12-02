@@ -295,7 +295,7 @@ class _ActivationPageState extends State<ActivationPage>
                   ),
                   const SizedBox(height: 18),
                   const Text(
-                    'V0.0.2 • Version de test — aucune opération de caisse',
+                    'V0.0.3 • Version de test — aucune opération de caisse',
                     textAlign: TextAlign.center,
                   ),
                 ],

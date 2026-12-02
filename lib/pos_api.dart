@@ -174,6 +174,37 @@ class PosApi {
     return context;
   }
 
+  Future<Map<String, dynamic>> readBusinessData(
+    DeviceRegistration d,
+    PosSession s,
+    String endpoint,
+  ) async {
+    if (!['pos-catalog', 'pos-planning-resources'].contains(endpoint)) {
+      throw ArgumentError('Unsupported endpoint');
+    }
+    s.context.checkBinding(d, s.context.userId);
+    final data = _object(
+      await _post(endpoint, {..._deviceBody(d), 'session_token': s.token}),
+    );
+    if (data['tenant_id'] != d.tenantId ||
+        data['establishment_id'] != d.establishmentId) {
+      throw const FormatException('Invalid business data binding');
+    }
+    final fields = endpoint == 'pos-catalog'
+        ? ['items']
+        : ['resources', 'requirements', 'skills'];
+    for (final field in fields) {
+      final value = data[field];
+      if (value is! List || value.any((v) => v is! Map<String, dynamic>)) {
+        throw const FormatException('Invalid business data list');
+      }
+    }
+    if (endpoint == 'pos-catalog' && data['currency'] is! String) {
+      throw const FormatException('Invalid currency');
+    }
+    return data;
+  }
+
   Future<void> logout(DeviceRegistration d, PosSession s) async {
     final data = _object(
       await _post('pos-logout', {..._deviceBody(d), 'session_token': s.token}),

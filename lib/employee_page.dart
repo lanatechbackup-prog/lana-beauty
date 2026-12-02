@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'pos_api.dart';
+import 'catalog_page.dart';
 
 String roleLabel(String role) =>
     const {
@@ -41,6 +42,7 @@ class _EmployeePageState extends State<EmployeePage>
   int generation = 0;
   String? message;
   Timer? timer;
+  String? module;
   @override
   void initState() {
     super.initState();
@@ -75,6 +77,7 @@ class _EmployeePageState extends State<EmployeePage>
       // Drop access immediately, including any in-flight response.
       setState(() {
         generation++;
+        module = null;
         suspended = true;
         busy = false;
         pin = '';
@@ -107,6 +110,7 @@ class _EmployeePageState extends State<EmployeePage>
     final g = ++generation;
     setState(() {
       busy = true;
+      module = null;
       message = null;
       employees = [];
       selected = null;
@@ -203,6 +207,7 @@ class _EmployeePageState extends State<EmployeePage>
     } catch (e) {
       if (current(g)) {
         setState(() {
+          module = null;
           session = null;
           access = null;
           selected = null;
@@ -228,6 +233,7 @@ class _EmployeePageState extends State<EmployeePage>
     final g = ++generation;
     setState(() {
       busy = true;
+      module = null;
       session = null;
       access = null;
       selected = null;
@@ -278,6 +284,31 @@ class _EmployeePageState extends State<EmployeePage>
     }
     final user = access;
     if (session != null && user != null) {
+      final allowed = module == 'catalog'
+          ? user.permissions.contains('catalog.read')
+          : module == 'planning' &&
+                [
+                  'agenda.read_all',
+                  'agenda.read_own',
+                  'agenda.manage',
+                  'employees.manage',
+                ].any(user.permissions.contains);
+      if (module != null && allowed) {
+        return CatalogPage(
+          api: widget.api,
+          device: widget.device,
+          session: session!,
+          planning: module == 'planning',
+          canReadCatalog: user.permissions.contains('catalog.read'),
+          onBack: () => setState(() {
+            module = null;
+          }),
+          onLock: signOut,
+          onDenied: () {
+            unawaited(signOut());
+          },
+        );
+      }
       return Scaffold(
         appBar: AppBar(
           title: const Text('LANA BEAUTY  •  POS'),
@@ -301,7 +332,7 @@ class _EmployeePageState extends State<EmployeePage>
               Text('${roleLabel(user.role)} • Poste autorisé'),
               const SizedBox(height: 20),
               const Text(
-                'Menu principal — modules à venir',
+                'Menu principal',
                 style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 12),
@@ -324,7 +355,17 @@ class _EmployeePageState extends State<EmployeePage>
                     (
                       'Prestations et produits',
                       Icons.spa_outlined,
-                      ['catalog.read', 'catalog.manage'],
+                      ['catalog.read'],
+                    ),
+                    (
+                      'Ressources et compétences',
+                      Icons.event_seat_outlined,
+                      [
+                        'agenda.read_all',
+                        'agenda.read_own',
+                        'agenda.manage',
+                        'employees.manage',
+                      ],
                     ),
                     (
                       'Comptes clients',
@@ -344,22 +385,40 @@ class _EmployeePageState extends State<EmployeePage>
                         width: 235,
                         height: 112,
                         child: Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  item.$2,
-                                  color: Theme.of(context).colorScheme.primary,
-                                ),
-                                const SizedBox(height: 5),
-                                Text(item.$1, textAlign: TextAlign.center),
-                                const Text(
-                                  'À venir',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                              ],
+                          child: InkWell(
+                            onTap: item.$1 == 'Prestations et produits'
+                                ? () => setState(() {
+                                    module = 'catalog';
+                                  })
+                                : item.$1 == 'Ressources et compétences'
+                                ? () => setState(() {
+                                    module = 'planning';
+                                  })
+                                : null,
+                            child: Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    item.$2,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary,
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Text(item.$1, textAlign: TextAlign.center),
+                                  Text(
+                                    [
+                                          'Prestations et produits',
+                                          'Ressources et compétences',
+                                        ].contains(item.$1)
+                                        ? 'Consulter'
+                                        : 'À venir',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -367,7 +426,7 @@ class _EmployeePageState extends State<EmployeePage>
                 ],
               ),
               const SizedBox(height: 20),
-              const Text('V0.0.2 — aucune opération de caisse active.'),
+              const Text('V0.0.3 — aucune opération de caisse active.'),
               OutlinedButton(
                 onPressed: busy ? null : checkSession,
                 child: const Text('Vérifier la session'),
@@ -513,7 +572,7 @@ class _EmployeePageState extends State<EmployeePage>
                     child: const Text('Actualiser les employés'),
                   ),
                   const Text(
-                    'V0.0.2 • Version de test',
+                    'V0.0.3 • Version de test',
                     textAlign: TextAlign.center,
                   ),
                 ],
