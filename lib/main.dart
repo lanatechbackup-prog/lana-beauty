@@ -1,121 +1,311 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:async';
+import 'dart:convert';
 
-void main() {
-  runApp(const MyApp());
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+
+import 'pos_api.dart';
+
+void main() => runApp(const LanaBeautyApp());
+
+class LanaBeautyApp extends StatelessWidget {
+  const LanaBeautyApp({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'LANA BEAUTY',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      useMaterial3: true,
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF31685F)),
+      scaffoldBackgroundColor: const Color(0xFFF5F7F6),
+    ),
+    home: const ActivationPage(),
+  );
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
-
-  // This widget is the root of your application.
+class ActivationPage extends StatefulWidget {
+  const ActivationPage({super.key});
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
-      ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
-    );
+  State<ActivationPage> createState() => _ActivationPageState();
+}
+
+class _ActivationPageState extends State<ActivationPage>
+    with WidgetsBindingObserver {
+  static const storageKey = 'lana_pos_registration_v1';
+  final storage = const FlutterSecureStorage();
+  final codeController = TextEditingController();
+  final client = http.Client();
+  late final api = PosApi(client);
+  DeviceRegistration? device;
+  bool busy = true, valid = false, loaded = false;
+  String? message;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(load());
   }
-}
-
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
-}
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        loaded &&
+        device != null &&
+        !busy) {
+      unawaited(check());
+    }
+  }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    codeController.dispose();
+    client.close();
+    super.dispose();
+  }
 
-  void _incrementCounter() {
+  String errorMessage(Object e) => e is PosApiError
+      ? e.message
+      : 'Connexion ou stockage indisponible. Vérifiez la connexion et contactez LANATECH si le problème persiste.';
+  Future<void> load() async {
+    if (!mounted) return;
     setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
+      busy = true;
+      valid = false;
+      message = null;
     });
+    try {
+      final raw = await storage.read(key: storageKey);
+      if (!mounted) return;
+      device = raw == null
+          ? null
+          : DeviceRegistration.fromJson(
+              jsonDecode(raw) as Map<String, dynamic>,
+            );
+      loaded = true;
+      if (device != null) {
+        await check();
+        return;
+      }
+      setState(() {
+        busy = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          loaded = false;
+          message =
+              'Stockage local illisible. Réessayez ou contactez LANATECH.';
+        });
+      }
+    }
+  }
+
+  Future<void> check() async {
+    final current = device;
+    if (current == null || !mounted) return;
+    setState(() {
+      busy = true;
+      valid = false;
+      message = null;
+    });
+    try {
+      final ok = await api.validate(current);
+      if (mounted) {
+        setState(() {
+          valid = ok;
+          message = ok ? null : 'Tablette non autorisée ou abonnement indisponible. Contactez LANATECH.';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          message = errorMessage(e);
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          busy = false;
+        });
+      }
+    }
+  }
+
+  Future<void> activateDevice() async {
+    if (busy || !loaded || device != null) return;
+    final code = normalizeCode(codeController.text);
+    if (!isActivationCode(code)) {
+      setState(() {
+        message = 'Saisissez les 32 caractères du code fourni par LANATECH.';
+      });
+      return;
+    }
+    setState(() {
+      busy = true;
+      valid = false;
+      message = null;
+    });
+    bool received = false;
+    try {
+      final registration = await api.activate(code);
+      received = true;
+      await storage.write(
+        key: storageKey,
+        value: jsonEncode(registration.toJson()),
+      );
+      if (!mounted) return;
+      codeController.clear();
+      device = registration;
+      await check();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          message = received
+              ? 'Activation reçue mais non sauvegardée. Contactez LANATECH pour vérifier le poste et réémettre un code si nécessaire.'
+              : errorMessage(e);
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          busy = false;
+        });
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
+    final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
-      ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
-          children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'LANA BEAUTY',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.headlineLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 2,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'POS • LANATECH',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 28),
+                  Card(
+                    elevation: 0,
+                    child: Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Icon(
+                            valid
+                                ? Icons.verified_outlined
+                                : Icons.tablet_android,
+                            size: 48,
+                            color: theme.colorScheme.primary,
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            valid
+                                ? 'Tablette autorisée'
+                                : (device == null
+                                      ? 'Activation du poste'
+                                      : 'Vérification de la licence'),
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.headlineSmall,
+                          ),
+                          const SizedBox(height: 16),
+                          if (busy) ...[
+                            const LinearProgressIndicator(),
+                            const SizedBox(height: 16),
+                          ],
+                          if (loaded && device == null) ...[
+                            const Text(
+                              'Saisissez le code d’activation fourni par LANATECH.',
+                            ),
+                            const SizedBox(height: 16),
+                            TextField(
+                              controller: codeController,
+                              enabled: !busy,
+                              obscureText: true,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              decoration: const InputDecoration(
+                                labelText: 'Code d’activation',
+                                border: OutlineInputBorder(),
+                              ),
+                              onSubmitted: (_) => unawaited(activateDevice()),
+                            ),
+                            const SizedBox(height: 16),
+                            FilledButton(
+                              onPressed: busy ? null : activateDevice,
+                              child: const Padding(
+                                padding: EdgeInsets.all(12),
+                                child: Text('Activer la tablette'),
+                              ),
+                            ),
+                          ],
+                          if (device != null) ...[
+                            if (valid) ...[
+                              const Text(
+                                'Connexion au serveur validée. Le module d’identification des employés sera ajouté à la prochaine version.',
+                              ),
+                              const SizedBox(height: 14),
+                              SelectableText('Poste : ${device!.deviceId}'),
+                              SelectableText(
+                                'Établissement : ${device!.establishmentId}',
+                              ),
+                            ] else
+                              const Text(
+                                'Accès bloqué tant que le serveur n’a pas confirmé l’autorisation.',
+                              ),
+                            const SizedBox(height: 16),
+                            OutlinedButton(
+                              onPressed: busy ? null : check,
+                              child: const Text('Vérifier la licence'),
+                            ),
+                          ],
+                          if (!loaded && !busy)
+                            OutlinedButton(
+                              onPressed: load,
+                              child: const Text('Réessayer'),
+                            ),
+                          if (message != null) ...[
+                            const SizedBox(height: 16),
+                            Text(
+                              message!,
+                              style: TextStyle(color: theme.colorScheme.error),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  const Text(
+                    'V0.0.1 • Version de test — aucune opération de caisse',
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
             ),
-          ],
+          ),
         ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
       ),
     );
   }

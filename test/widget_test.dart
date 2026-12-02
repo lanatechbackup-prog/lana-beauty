@@ -1,30 +1,58 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
-
-import 'package:lana_beauty/main.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:lana_beauty/pos_api.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
-
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+  final id = '10000000-0000-4000-8000-000000000001';
+  final token = List.filled(64, 'a').join();
+  final fixture = {
+    'device_id': id,
+    'tenant_id': id,
+    'establishment_id': id,
+    'device_token': token,
+    'subscription_ends_at': '2027-01-01T00:00:00Z',
+  };
+  test('normalizes and validates activation codes', () {
+    final code = List.filled(32, 'a').join();
+    expect(normalizeCode(' $code '), code);
+    expect(isActivationCode(code), isTrue);
+    expect(isActivationCode('invalid'), isFalse);
+  });
+  test('rejects malformed credentials', () {
+    expect(
+      () => DeviceRegistration.fromJson({...fixture, 'device_token': 'bad'}),
+      throwsFormatException,
+    );
+  });
+  test('activation and validation API payloads', () async {
+    final api = PosApi(
+      MockClient((request) async {
+        expect(request.headers['apikey'], 'sb_publishable_test');
+        if (request.url.path.endsWith('/pos-activate')) {
+          expect(jsonDecode(request.body), {
+            'code': List.filled(32, 'a').join(),
+          });
+          return http.Response(jsonEncode(fixture), 200);
+        }
+        expect(jsonDecode(request.body), {
+          'device_id': id,
+          'device_token': token,
+        });
+        return http.Response('{"valid":true}', 200);
+      }),
+      key: 'sb_publishable_test',
+    );
+    final registration = await api.activate(List.filled(32, 'a').join());
+    expect(await api.validate(registration), isTrue);
+  });
+  test('revoked device fails closed', () async {
+    final api = PosApi(
+      MockClient((_) async => http.Response('{"valid":false}', 403)),
+      key: 'sb_publishable_test',
+    );
+    expect(await api.validate(DeviceRegistration.fromJson(fixture)), isFalse);
   });
 }
