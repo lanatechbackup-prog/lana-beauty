@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import 'pos_api.dart';
+import 'employee_page.dart';
 
 void main() => runApp(const LanaBeautyApp());
 
@@ -52,7 +53,8 @@ class _ActivationPageState extends State<ActivationPage>
     if (state == AppLifecycleState.resumed &&
         loaded &&
         device != null &&
-        !busy) {
+        !busy &&
+        !valid) {
       unawaited(check());
     }
   }
@@ -92,14 +94,13 @@ class _ActivationPageState extends State<ActivationPage>
         busy = false;
       });
     } catch (_) {
-      if (mounted) {
+      if (mounted)
         setState(() {
           busy = false;
           loaded = false;
           message =
               'Stockage local illisible. Réessayez ou contactez LANATECH.';
         });
-      }
     }
   }
 
@@ -113,24 +114,21 @@ class _ActivationPageState extends State<ActivationPage>
     });
     try {
       final ok = await api.validate(current);
-      if (mounted) {
+      if (mounted)
         setState(() {
           valid = ok;
           message = ok ? null : 'Tablette non autorisée ou abonnement indisponible. Contactez LANATECH.';
         });
-      }
     } catch (e) {
-      if (mounted) {
+      if (mounted)
         setState(() {
           message = errorMessage(e);
         });
-      }
     } finally {
-      if (mounted) {
+      if (mounted)
         setState(() {
           busy = false;
         });
-      }
     }
   }
 
@@ -161,24 +159,25 @@ class _ActivationPageState extends State<ActivationPage>
       device = registration;
       await check();
     } catch (e) {
-      if (mounted) {
+      if (mounted)
         setState(() {
           message = received
               ? 'Activation reçue mais non sauvegardée. Contactez LANATECH pour vérifier le poste et réémettre un code si nécessaire.'
               : errorMessage(e);
         });
-      }
     } finally {
-      if (mounted) {
+      if (mounted)
         setState(() {
           busy = false;
         });
-      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (valid && !busy && device != null) {
+      return EmployeePage(api: api, device: device!, onCheckDevice: check);
+    }
     final theme = Theme.of(context);
     return Scaffold(
       body: SafeArea(
@@ -262,9 +261,7 @@ class _ActivationPageState extends State<ActivationPage>
                           ],
                           if (device != null) ...[
                             if (valid) ...[
-                              const Text(
-                                'Connexion au serveur validée. Le module d’identification des employés sera ajouté à la prochaine version.',
-                              ),
+                              const Text('Connexion au serveur validée.'),
                               const SizedBox(height: 14),
                               SelectableText('Poste : ${device!.deviceId}'),
                               SelectableText(
@@ -298,7 +295,7 @@ class _ActivationPageState extends State<ActivationPage>
                   ),
                   const SizedBox(height: 18),
                   const Text(
-                    'V0.0.1 • Version de test — aucune opération de caisse',
+                    'V0.0.2 • Version de test — aucune opération de caisse',
                     textAlign: TextAlign.center,
                   ),
                 ],
